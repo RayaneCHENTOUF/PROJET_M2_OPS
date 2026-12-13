@@ -1,0 +1,44 @@
+window_hours: 24
+
+embedding:
+  model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  version: "1"
+  text_fields:
+    - titre
+    - extrait
+  normalize_embeddings: true
+
+clustering:
+  # Méthode principale : hdbscan (voir docs/td5.md, § 11).
+  # Les paramètres ci-dessous restent ceux de K-Means, gardé en comparaison.
+  method: hdbscan
+  n_clusters: 8
+  random_state: 42
+  max_iter: 300
+
+comparison:
+  methods:
+    - hdbscan
+    - kmeans
+    - dbscan
+    - agglomerative
+  hdbscan:
+    # Un thème = au moins 3 articles proches ; pas de seuil de distance fixe.
+    min_cluster_size: 3
+  dbscan:
+    # Vecteurs normalisés : eps=0.8 <=> similarité cosinus >= 0.68.
+    # Choisi par balayage eps 0.5-0.9 sur deux journées (voir docs/td5.md, § 10).
+    eps: 0.8
+    min_samples: 3
+  agglomerative:
+    n_clusters: 8
+    linkage: ward
+
+naming:
+  top_terms: 3
+
+filters:
+  # Un thème doit être repris par au moins 2 sources distinctes.
+  # Appliqué aux méthodes qui acceptent le bruit (hdbscan, dbscan).
+  min_sources: 2
+
