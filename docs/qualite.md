@@ -214,4 +214,19 @@ Les **exemples de titres** sont la partie la plus utile. Un compteur ne dit pas 
 
 ## 8. Journal des ajustements
 
-*À compléter après trois matins de lecture du rapport.*
+### 12/11/2026 — R04_publi
+
+- **Constat après lecture du rapport :** le titre « Solidarité, pouvoir d’achat,
+  précarité... Un débat entre cinq candidats à la présidentielle lundi sur LCI et
+  TF1 » a été rejeté par `R04_publi` à cause de la mention « en partenariat avec »
+  trouvée dans son extrait. C'est un article d'actualité, pas un contenu payé à
+  republier.
+- **Changement :** le motif générique `en partenariat avec` ne suffit plus à
+  rejeter un article dans le titre ou l'extrait. La règle conserve les marqueurs
+  explicites (`contenu partenaire`, `publi-reportage`, `sponsorisé`, `bon plan`,
+  code promo, vente flash) et les rubriques commerciales.
+- **Pourquoi :** « en partenariat avec » décrit aussi une collaboration éditoriale
+  ou une émission d'actualité ; le motif créait donc un faux positif. Le cas est
+  couvert par la fixture de règles.
+- **À surveiller :** relire le prochain rapport pour vérifier que des contenus
+  réellement sponsorisés ne passent pas à tort.

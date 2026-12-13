@@ -31,7 +31,6 @@ TOLERANCE_DATE_FUTURE = timedelta(hours=1)  # horloges et fuseaux mal déclarés
 MOTIFS_PUBLI = [
     r"\bcontenus? (sponsorises?|partenaires?|de marque)\b",
     r"\bpubli[ -]?(reportage|redactionnel|information|communique)s?\b",
-    r"\ben partenariat avec\b",
     r"\bsponsorise\b",
     r"\bbons? plans?\b",
     r"\bcodes? promo\b",
