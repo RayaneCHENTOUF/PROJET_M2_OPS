@@ -8,17 +8,22 @@
     python -m mlops versions      registre des versions et journal des changements
     python -m mlops promouvoir    met une version candidate en production
     python -m mlops retour-arriere  remet en production la version précédente
+    python -m mlops exporter-reference  exporte une journée d'articles + vecteurs pour la CI
+    python -m mlops evaluer-reference   évalue une configuration sur ce jeu (CI, sans base)
+    python -m mlops deployer      promeut la configuration du dépôt si elle est nouvelle
 """
 
 from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from collect import db
-from collect.config import Config
+from collect.config import RACINE, Config
 from sqlalchemy import text
 
 from . import registre
@@ -31,6 +36,7 @@ from .relecture import (
     tirer_echantillon,
 )
 
+REFERENCE = RACINE / "tests" / "fixtures" / "reference.json.gz"
 ENTETE = "Methode        Articles  Themes  Mediane  Bruit   Silhouette  Verdict   Run"
 
 
@@ -75,7 +81,28 @@ def main(argv=None) -> int:
     retour.add_argument("--par", default=None)
     retour.add_argument("--motif", default=None)
 
+    export = subparsers.add_parser("exporter-reference", help="jeu de référence pour la CI")
+    export.add_argument("--sortie", type=Path, default=REFERENCE)
+    export.add_argument("--fin", help="fin de la fenêtre, AAAA-MM-JJ HH:MM (défaut : maintenant)")
+    export.add_argument("--heures", type=int, default=24)
+
+    hors_ligne = subparsers.add_parser("evaluer-reference",
+                                       help="évalue une configuration sur le jeu de référence")
+    hors_ligne.add_argument("--config", type=Path, default=CONFIG_CLUSTERING)
+    hors_ligne.add_argument("--evaluation", type=Path, default=CONFIG_EVALUATION)
+    hors_ligne.add_argument("--donnees", type=Path, default=REFERENCE)
+
+    subparsers.add_parser("deployer", help="promeut la configuration du dépôt si nouvelle")
+
     args = parser.parse_args(argv)
+    # Console Windows (cp1252) : ne pas planter sur un caractère non affichable.
+    for flux in (sys.stdout, sys.stderr):
+        if hasattr(flux, "reconfigure"):
+            flux.reconfigure(errors="replace")
+
+    # Seule commande sans base de données : elle tourne dans la CI.
+    if args.commande == "evaluer-reference":
+        return _evaluer_reference(args)
 
     cfg = Config.depuis_env()
     engine = db.moteur(cfg.database_url)
@@ -211,7 +238,74 @@ def main(argv=None) -> int:
             return 1
         print("Le prochain « python -m mlops cluster » utilisera cette version.")
         return 0
+    if args.commande == "exporter-reference":
+        configuration = _configuration_en_service(engine)
+        fin = (datetime.strptime(args.fin, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+               if args.fin else datetime.now(timezone.utc).replace(microsecond=0))
+        from .reference import exporter
+
+        nombre = exporter(engine, cfg.dossier_bruts.parent / "cache" / "embeddings",
+                          str(configuration["embedding"]["model"]), fin, args.heures, args.sortie)
+        print(f"{nombre} articles ({args.heures} h avant {fin:%Y-%m-%d %H:%M} UTC) "
+              f"exportés dans {args.sortie}")
+        return 0
+
+    if args.commande == "deployer":
+        from .deploiement import deployer
+
+        resultat = deployer(cfg, engine)
+        print(f"Déploiement : {resultat.message}")
+        return 0
     return 1
+
+
+def _configuration_en_service(engine) -> dict:
+    version = registre.version_en_production(engine)
+    return version.configuration if version else charger_configuration(CONFIG_CLUSTERING)
+
+
+def _evaluer_reference(args) -> int:
+    """Code retour 1 si le run de la méthode principale est recalé : la CI échoue."""
+    from .reference import charger, evaluer_configuration
+
+    configuration = charger_configuration(args.config)
+    jeu = charger(args.donnees)
+    resultats = evaluer_configuration(jeu, configuration, charger_evaluation(args.evaluation))
+    principale = str(configuration["clustering"]["method"])
+
+    lignes = [
+        f"Configuration {args.config} évaluée sur {len(jeu['articles'])} articles "
+        f"({jeu['fenetre_heures']} h avant {jeu['fenetre_fin']} UTC)",
+        "",
+        "| Méthode | Thèmes | Médiane | Bruit | Silhouette | Verdict | Motifs |",
+        "|---|---:|---:|---:|---:|---|---|",
+    ]
+    for r in resultats:
+        nom = f"**{r.methode}** (principale)" if r.methode == principale else r.methode
+        lignes.append(
+            f"| {nom} | {r.resultat.nombre_themes} | {r.resultat.taille_mediane:.1f} | "
+            f"{r.resultat.part_bruit:.1%} | {r.resultat.silhouette:.3f} | "
+            f"{r.evaluation.verdict} | {' ; '.join(r.evaluation.motifs) or '-'} |"
+        )
+    principal = next((r for r in resultats if r.methode == principale), None)
+    if principal is None:
+        conclusion = f"ÉCHEC : la méthode principale « {principale} » n'est pas dans comparison.methods"
+        code = 1
+    elif principal.evaluation.verdict == RECALE:
+        conclusion = f"ÉCHEC : run principal ({principale}) recalé : cette configuration ne peut pas être promue"
+        code = 1
+    else:
+        conclusion = f"OK : run principal ({principale}) {principal.evaluation.verdict} : promouvable"
+        code = 0
+    lignes += ["", conclusion]
+    texte = "\n".join(lignes)
+    print(texte)
+    # Résumé affiché sur la page de la CI GitHub Actions.
+    resume = os.getenv("GITHUB_STEP_SUMMARY")
+    if resume:
+        with open(resume, "a", encoding="utf-8") as fichier:
+            fichier.write("## Évaluation de la configuration\n\n" + texte + "\n")
+    return code
 
 
 def _methode_principale(engine, config: Path | None) -> str:

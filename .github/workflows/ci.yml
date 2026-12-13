@@ -1,0 +1,55 @@
+# CI de La Gazette (TD 6).
+#
+# À chaque pull request vers main, et à chaque push sur main :
+#   1. tests   : toute la suite pytest ;
+#   2. evaluer : la configuration config/clustering.yaml de la branche est
+#                évaluée sur le jeu de référence (une journée d'articles et
+#                leurs vecteurs, tests/fixtures/reference.json.gz) avec les
+#                seuils de config/evaluation.yaml. Si le run de la méthode
+#                principale est recalé, la CI échoue et la PR ne peut pas être
+#                fusionnée (règle de protection de main, voir docs/mlops.md).
+#
+# Après le merge, la tâche Airflow « deployer » promeut la nouvelle
+# configuration dans le registre (mlops/deploiement.py).
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Dépendances
+        run: |
+          # PyTorch CPU : la version CUDA par défaut pèse plusieurs Go.
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - name: Tests
+        run: pytest -q
+
+  evaluer:
+    name: Évaluation de la configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Dépendances
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - name: Évaluer config/clustering.yaml sur le jeu de référence
+        run: python -m mlops evaluer-reference
