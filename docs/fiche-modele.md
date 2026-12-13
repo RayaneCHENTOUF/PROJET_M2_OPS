@@ -9,14 +9,14 @@ Le détail technique se trouve dans [mlops.md](mlops.md).
 | Nom | Regroupement thématique quotidien |
 | Rôle | Regrouper les articles des dernières 24 h en thèmes nommés, pour la gazette |
 | Version en service | celle que le registre marque `production` : `python -m mlops en-service` |
-| Versions au 13/12/2026 | `v1` (HDBSCAN, `min_cluster_size: 3`) en production ; `v2` (`min_cluster_size: 4`) retirée après démonstration |
+| Versions au 13/12/2026 | `v3` (HDBSCAN, `min_cluster_size: 3`, au moins 3 sources par thème) en production, déployée par la CI (PR #1) ; `v1` (au moins 2 sources) et `v2` (`min_cluster_size: 4`, démonstration) retirées |
 | Code | `mlops/` ; réglages dans `config/clustering.yaml` et `config/evaluation.yaml` |
 | Exécution | tâches Airflow `deployer` puis `regrouper` du DAG `collecte`, toutes les 30 min, sur CPU |
 
 ## Usage prévu
 
 - **Prévu :** proposer chaque jour les sujets d'actualité repris par plusieurs
-  médias (au moins 3 articles et 2 sources), avec un nom indicatif, comme base
+  médias (au moins 3 articles et 3 sources), avec un nom indicatif, comme base
   de la gazette.
 - **Non prévu :** classer chaque article (58 % restent volontairement sans
   thème) ; juger la véracité ou l'importance d'un sujet ; publier les noms de
@@ -38,7 +38,7 @@ Le détail technique se trouve dans [mlops.md](mlops.md).
    article.
 2. **Regroupement :** HDBSCAN, `min_cluster_size: 3` ; les articles isolés sont
    laissés hors thème.
-3. **Filtre :** un thème doit être repris par au moins 2 sources.
+3. **Filtre :** un thème doit être repris par au moins 3 sources (v3 ; 2 en v1).
 4. **Nommage :** les 3 termes TF-IDF les plus caractéristiques, présents dans au
    moins 2 articles du thème.
 
@@ -84,6 +84,7 @@ d'articles bien placés. Les grands événements sont regroupés sans erreur
 | Déployer | merge, `git pull`, puis la tâche Airflow `deployer` évalue la configuration sur les articles du jour et la promeut si elle passe |
 | Suivre | verdict de chaque run (`runs.verdict`), règle de dérive, relectures |
 | Revenir en arrière | `python -m mlops retour-arriere` (démontré le 13/12/2026, tracé dans `registre_evenements`) |
+| Démonstration complète | PR #1 (`min_sources` 2 → 3) : CI verte (18 thèmes, silhouette 0,29 sur le jeu de référence), merge, puis `deployer` promeut **v3** le 13/12/2026 à 14:56 UTC |
 
 Hors du périmètre (choix du TD6) : pas de recherche automatique
 d'hyperparamètres, pas de second modèle en A/B.
