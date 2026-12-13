@@ -2,8 +2,7 @@
 
 Ce document décrit l'étape qui regroupe chaque jour les articles propres en
 thèmes nommés : modèle, paramètres, méthodes comparées, métriques, emplacement
-des résultats, analyse de deux journées et limites. Le journal de travail
-détaillé se trouve dans [td5.md](td5.md).
+des résultats, analyse de deux journées et limites.
 
 ## 1. Vue d'ensemble
 
@@ -128,8 +127,20 @@ Agglomerative affectent chaque article à un thème par construction : leur
 retirer des thèmes fausserait la comparaison.
 
 `eps: 0.8` a été choisi par balayage de 0,5 à 0,9 sur deux journées. Sur des
-vecteurs normalisés, il correspond à une similarité cosinus ≥ 0,68 (voir
-td5.md § 10).
+vecteurs normalisés, il correspond à une similarité cosinus ≥ 0,68.
+
+Balayage avec `min_samples=3` :
+
+| eps | Similarité min. | 12/11 thèmes / bruit / silh. | 13/12 thèmes / bruit / silh. |
+|---:|---:|---|---|
+| 0,5 | 0,88 | 3 / 96 % / 0,66 | 3 / 95 % / 0,62 |
+| 0,6 | 0,82 | 8 / 91 % / 0,55 | 5 / 86 % / 0,48 |
+| 0,7 | 0,76 | 14 / 82 % / 0,42 | 8 / 80 % / 0,40 |
+| **0,8** | **0,68** | **19 / 69 % / 0,32** | **12 / 72 % / 0,35** |
+| 0,9 | 0,60 | 19 / 53 % / 0,18 | 11 / 62 % / 0,19 |
+
+À 0,9, un groupe fourre-tout apparaît (59 articles le 12/11, 42 le 13/12).
+En dessous de 0,8, seuls les quasi-doublons sont regroupés.
 
 ## 6. Métriques et traçabilité
 

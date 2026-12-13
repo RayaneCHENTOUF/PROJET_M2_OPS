@@ -9,7 +9,7 @@ embedding:
   normalize_embeddings: true
 
 clustering:
-  # Méthode principale : hdbscan (voir docs/td5.md, § 11).
+  # Méthode principale : hdbscan (voir docs/mlops.md, § 4).
   # Les paramètres ci-dessous restent ceux de K-Means, gardé en comparaison.
   method: hdbscan
   n_clusters: 8
@@ -27,7 +27,7 @@ comparison:
     min_cluster_size: 3
   dbscan:
     # Vecteurs normalisés : eps=0.8 <=> similarité cosinus >= 0.68.
-    # Choisi par balayage eps 0.5-0.9 sur deux journées (voir docs/td5.md, § 10).
+    # Choisi par balayage eps 0.5-0.9 sur deux journées (voir docs/mlops.md, § 5).
     eps: 0.8
     min_samples: 3
   agglomerative:
