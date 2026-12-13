@@ -56,6 +56,8 @@ services:
       - ./dags:/opt/airflow/dags
       - ./collect:/opt/gazette/collect
       - ./qualite:/opt/gazette/qualite
+      - ./mlops:/opt/gazette/mlops
+      - ./config:/opt/gazette/config
       - ./rapports:/opt/gazette/rapports
       - ./sql:/opt/gazette/sql
       - ./sources:/opt/gazette/sources
@@ -78,6 +80,8 @@ services:
     volumes:
       - ./collect:/app/collect
       - ./qualite:/app/qualite
+      - ./mlops:/app/mlops
+      - ./config:/app/config
       - ./rapports:/app/rapports
       - ./sql:/app/sql
       - ./sources:/app/sources

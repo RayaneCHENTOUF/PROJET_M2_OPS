@@ -1,7 +1,7 @@
 """DAG de collecte : toutes les 30 minutes, sans que personne n'appuie.
 
 migrer -> sync_sources -> collecter -+-> verifier_sommeil
-                                     +-> traiter -> controler -> rapport
+                                     +-> traiter -> controler -> regrouper -> rapport
 
 - `collecter` gere lui-meme les reprises par source (backoff) : pas de retry Airflow,
   qui relancerait toutes les sources d'un coup.
@@ -59,6 +59,12 @@ with DAG(
         execution_timeout=timedelta(minutes=2),
     )
 
+    regrouper = BashOperator(
+        task_id="regrouper",
+        bash_command="python -m mlops cluster",
+        execution_timeout=timedelta(minutes=20),
+    )
+
     rapport = BashOperator(
         task_id="rapport",
         bash_command="python -m qualite rapport",
@@ -67,4 +73,4 @@ with DAG(
     )
 
     migrer >> sync >> collecter >> [verifier, traiter]
-    traiter >> controler >> rapport
+    traiter >> controler >> regrouper >> rapport
