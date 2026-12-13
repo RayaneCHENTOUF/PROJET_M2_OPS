@@ -25,11 +25,20 @@ from .clustering import (
     regrouper_kmeans,
 )
 
+from .embeddings import empreinte_texte, texte_article, vectoriser_articles
+from .evaluation import (
+    RECALE,
+    Evaluation,
+    Metriques,
+    alertes_des_jours_precedents,
+    charger_evaluation,
+    evaluer,
+)
+
 # Méthodes qui acceptent le bruit : le filtre multi-sources ne s'applique qu'à
 # elles. K-Means et Agglomerative affectent chaque article à un thème par
 # construction ; leur retirer des thèmes fausserait la comparaison.
 METHODES_AVEC_BRUIT = {"dbscan", "hdbscan"}
-from .embeddings import empreinte_texte, texte_article, vectoriser_articles
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,16 @@ class ResumeRun:
     taille_mediane: float
     part_bruit: float
     silhouette: float
+    verdict: str = ""
+    motifs: tuple[str, ...] = ()
+
+
+def _taille_max(labels: list[int]) -> int:
+    tailles: dict[int, int] = {}
+    for label in labels:
+        if label != -1:
+            tailles[label] = tailles.get(label, 0) + 1
+    return max(tailles.values(), default=0)
 
 
 def charger_configuration(chemin: Path) -> dict:
@@ -150,10 +169,13 @@ def _enregistrer_run(
     termine_le: datetime,
     fenetre_debut: datetime,
     fenetre_fin: datetime,
+    evaluation: Evaluation,
+    configuration_evaluation: dict,
 ) -> None:
     parametres = json.dumps(
         {
             "clustering": configuration["clustering"],
+            "evaluation": configuration_evaluation,
             "comparison": configuration["comparison"],
             "filters": configuration.get("filters", {}),
             "normalize_embeddings": configuration["embedding"].get("normalize_embeddings", False),
@@ -174,9 +196,11 @@ def _enregistrer_run(
             text(
                 "INSERT INTO runs (id, demarre_le, termine_le, fenetre_debut, fenetre_fin,"
                 " nombre_articles, hash_entree, modele, version_modele, methode, parametres,"
-                " nombre_themes, taille_mediane, part_bruit, silhouette)"
+                " nombre_themes, taille_mediane, part_bruit, silhouette,"
+                " taille_max, verdict, motifs, alertes)"
                 " VALUES (:id, :demarre, :termine, :debut, :fin, :nombre, :hash, :modele,"
-                " :version, :methode, :parametres, :themes, :mediane, :bruit, :silhouette)"
+                " :version, :methode, :parametres, :themes, :mediane, :bruit, :silhouette,"
+                " :taille_max, :verdict, :motifs, :alertes)"
             ),
             {
                 "id": run_id,
@@ -194,8 +218,16 @@ def _enregistrer_run(
                 "mediane": resultat.taille_mediane,
                 "bruit": resultat.part_bruit,
                 "silhouette": resultat.silhouette,
+                "taille_max": max(tailles.values(), default=0),
+                "verdict": evaluation.verdict,
+                "motifs": " ; ".join(evaluation.motifs) or None,
+                "alertes": ",".join(evaluation.alertes) or None,
             },
         )
+        # Un run recalé garde sa trace et ses métriques, mais ne touche pas aux
+        # thèmes en base.
+        if evaluation.verdict == RECALE:
+            return
         for label, taille in sorted(tailles.items()):
             theme_id = f"{run_id}-theme-{label}"
             connexion.execute(
@@ -227,9 +259,14 @@ def executer_clustering(
     engine: Engine,
     configuration_path: Path,
     maintenant: Optional[datetime] = None,
+    evaluation_path: Optional[Path] = None,
 ) -> list[ResumeRun]:
     maintenant = (maintenant or datetime.now(timezone.utc)).replace(microsecond=0)
     configuration = charger_configuration(configuration_path)
+    configuration_evaluation = charger_evaluation(
+        evaluation_path or configuration_path.with_name("evaluation.yaml")
+    )
+    jours_derive = int(configuration_evaluation["derive"]["jours_consecutifs"])
     heures = int(configuration["window_hours"])
     articles = articles_recents(engine, maintenant, heures)
     if not articles:
@@ -249,6 +286,17 @@ def executer_clustering(
         resultat = _resultat_methode(str(methode), vecteurs, configuration, sources)
         termine = datetime.now(timezone.utc).replace(microsecond=0)
         run_id = f"{termine.strftime('%Y%m%dT%H%M%SZ')}-{methode}-{uuid.uuid4().hex[:8]}"
+        evaluation = evaluer(
+            Metriques(
+                nombre_articles=len(articles),
+                nombre_themes=resultat.nombre_themes,
+                part_bruit=resultat.part_bruit,
+                silhouette=resultat.silhouette,
+                taille_max=_taille_max(resultat.labels),
+            ),
+            configuration_evaluation,
+            alertes_des_jours_precedents(engine, str(methode), maintenant, jours_derive),
+        )
         _enregistrer_run(
             engine,
             run_id,
@@ -260,6 +308,8 @@ def executer_clustering(
             termine,
             maintenant - timedelta(hours=heures),
             maintenant,
+            evaluation,
+            configuration_evaluation,
         )
         resumes.append(
             ResumeRun(
@@ -270,6 +320,8 @@ def executer_clustering(
                 resultat.taille_mediane,
                 resultat.part_bruit,
                 resultat.silhouette,
+                evaluation.verdict,
+                tuple(evaluation.motifs),
             )
         )
     return resumes

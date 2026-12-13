@@ -296,3 +296,67 @@ Les dossiers `mlops/`, `config/` et `dags/` sont montés dans le conteneur :
 une modification du code ou du YAML s'applique au passage suivant, sans
 reconstruire l'image. Seul un changement de dépendances
 (`airflow.Dockerfile`) demande `docker compose up -d --build`.
+
+## 11. Évaluation de chaque run (TD6)
+
+Après chaque regroupement, le run reçoit un **verdict**, enregistré dans
+`runs.verdict`, avec ses raisons dans `runs.motifs`. Les seuils sont dans
+`config/evaluation.yaml` ; le code est dans `mlops/evaluation.py`.
+
+| Verdict | Condition | Conséquence |
+|---|---|---|
+| `recale` | un seuil de **refus** est franchi | métriques gardées dans `runs`, **aucun thème écrit** |
+| `revue` | la même alerte de **vigilance** franchie 2 jours de suite (dérive) | thèmes écrits, run signalé |
+| `candidat` | aucun refus, pas de dérive | thèmes écrits |
+
+**Seuils de refus :** moins de 50 articles, moins de 5 thèmes, plus de 80 % de
+bruit, un thème qui dépasse 10 % des articles, silhouette inférieure à 0,15.
+
+**Seuils de vigilance (dérive) :** moins de 150 articles, plus de 70 % de
+bruit, un thème qui dépasse 7 % des articles, silhouette inférieure à 0,20.
+Chaque run enregistre ses alertes dans `runs.alertes`. Le run suivant les
+compare à celles de la veille pour la même méthode.
+
+Les valeurs sont tirées des mesures du § 7. Un bon run HDBSCAN passe sans
+alerte. K-Means (silhouette 0,05, thème géant) est recalé. DBSCAN (76 % de
+bruit) déclenche une alerte de vigilance, qui deviendra `revue` si elle se
+répète le lendemain.
+
+Exemple réel du 13/12/2026 (325 articles) :
+
+```text
+Methode        Articles  Themes  Mediane  Bruit   Silhouette  Verdict   Run
+hdbscan             325      21      5.0   59.1%       0.264  candidat  ...-hdbscan-69aa7db7
+kmeans              325       8     44.5    0.0%       0.052  recale    ...-kmeans-e30ed231
+               ↳ plus gros thème 20.6% > 10.0%
+               ↳ silhouette 0.052 < 0.150
+dbscan              325      13      4.0   76.0%       0.387  candidat  ...-dbscan-9274cd37
+agglomerative       325       8     32.5    0.0%       0.042  recale    ...-agglomerative-03eb109a
+```
+
+Un run recalé ne fait pas échouer la tâche Airflow `regrouper` : il est tracé,
+et le rapport qualité doit partir quand même. Si le run **principal** (HDBSCAN)
+est recalé, la commande l'affiche en avertissement.
+
+### Relecture d'un échantillon
+
+Les métriques ne disent pas si un article est dans le bon thème. Une personne
+relit donc un échantillon de 10 articles tirés au hasard dans le dernier run
+HDBSCAN non recalé :
+
+```powershell
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops relire --par <prenom>"
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops relectures"
+```
+
+Chaque réponse (`o` : bien placé, `n` : mal placé) est enregistrée dans la
+table `relectures` (run, article, thème, jugement, date, relecteur). Le bilan
+est comparé à `echantillon.part_bien_places_min` (70 %). `--graine` rejoue le
+même tirage.
+
+### Consulter les verdicts
+
+```sql
+SELECT methode, verdict, motifs, termine_le FROM runs
+WHERE verdict IS NOT NULL ORDER BY termine_le DESC LIMIT 8;
+```

@@ -1,0 +1,39 @@
+# Évaluation de chaque run de regroupement (TD 6).
+#
+# Verdict d'un run, dans cet ordre :
+#   recale   : un seuil de « refus » est franchi. Les métriques sont gardées dans
+#              `runs`, mais aucun thème n'est écrit en base.
+#   revue    : un seuil de « vigilance » est franchi plusieurs jours de suite
+#              (dérive). Les thèmes sont écrits, le run est signalé.
+#   candidat : tout va bien.
+#
+# Les valeurs viennent des mesures du TD 5 (docs/mlops.md, § 7) :
+#   HDBSCAN 12/11 et 13/12 : silhouette 0,23-0,24, bruit 54-58 %, plus gros thème 6 %
+#   K-Means k=8            : silhouette 0,06, plus gros thème 17 à 53 % des articles
+
+# Refus : le run est recalé si l'une de ces conditions est vraie.
+refus:
+  nombre_articles_min: 50          # trop peu d'articles : collecte en panne ?
+  nombre_themes_min: 5             # une revue de presse a besoin de plusieurs sujets
+  part_bruit_max: 0.80             # pas 80 % d'articles sans thème
+  part_plus_gros_theme_max: 0.10   # pas un thème géant (> 10 % des articles)
+  silhouette_min: 0.15             # thèmes trop peu séparés
+
+# Vigilance : valeurs moins strictes, qui ne recalent pas le run seules.
+# Elles servent à la règle de dérive ci-dessous.
+vigilance:
+  nombre_articles_min: 150
+  part_bruit_max: 0.70
+  part_plus_gros_theme_max: 0.07
+  silhouette_min: 0.20
+
+# Dérive : la presse change chaque jour. Si la même alerte de vigilance est
+# franchie sur `jours_consecutifs` jours d'affilée (aujourd'hui compris), le run
+# passe en « revue » : il faut relire les thèmes, voire revoir les réglages.
+derive:
+  jours_consecutifs: 2
+
+# Échantillon relu à la main : `python -m mlops relire`.
+echantillon:
+  taille: 10
+  part_bien_places_min: 0.70       # en dessous, la relecture est jugée insuffisante
