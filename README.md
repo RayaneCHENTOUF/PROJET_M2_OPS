@@ -62,6 +62,25 @@ docker compose exec airflow bash -c "cd /opt/gazette && python -m collect etat"
 docker compose exec airflow bash -c "cd /opt/gazette && python -m collect reveiller 'Les Échos'"
 ```
 
+### Sans laisser Docker allumé en continu : un passage à la demande
+
+Pour une machine qui ne peut pas faire tourner Airflow en permanence, un seul
+script lance un passage complet, dans le même ordre que le DAG, puis s'arrête :
+
+```powershell
+.\scripts\passage.ps1               # démarre MySQL, passage complet, arrête MySQL
+.\scripts\passage.ps1 -GarderMySQL  # idem, MySQL reste démarré pour consulter la base
+```
+
+Chaque étape tourne dans l'image Docker d'Airflow (mêmes dépendances que la
+production), sans démarrer Airflow lui-même. Les données vont dans la même base
+MySQL. Le journal de chaque passage est écrit dans `data/logs/`. Si Airflow
+tourne déjà, le script ne fait rien.
+
+Deux passages par jour (matin et soir) suffisent : les flux RSS gardent assez
+d'historique, et le regroupement se base sur la date de publication, pas sur
+l'heure de collecte.
+
 ### Pourquoi Airflow
 
 | Besoin | Ce qu'apporte Airflow |
