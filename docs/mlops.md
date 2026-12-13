@@ -423,3 +423,56 @@ docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops retour-a
 `retour-arriere` remet en production la version que l'actuelle avait
 remplacée. Lancé une seconde fois, il revient à la version de départ.
 Promouvoir une version recalée, inconnue ou déjà en production est refusé.
+
+## 13. Promotion par la CI (TD6)
+
+```text
+branche + PR (config/clustering.yaml modifié)
+        │
+        ▼  GitHub Actions (.github/workflows/ci.yml)
+   tests ── pytest
+   evaluer ── python -m mlops evaluer-reference
+              config de la branche × jeu de référence × seuils d'évaluation
+              run principal recalé ⇒ CI en échec ⇒ merge bloqué
+        │
+        ▼  merge dans main, puis git pull sur la machine qui fait tourner Airflow
+   DAG : … controler → deployer → regrouper → rapport
+              deployer : configuration jamais vue ⇒ évaluée sur les articles du
+              jour ⇒ promue (journal : « promotion … par deploiement »)
+              configuration déjà connue ⇒ rien
+```
+
+### Le jeu de référence
+
+La CI n'a accès ni à MySQL ni au cache d'embeddings. Le fichier
+`tests/fixtures/reference.json.gz` contient une journée d'articles propres
+(titre, extrait, source) et leurs vecteurs : 336 articles, 24 h avant le
+13/12/2026 14:00 UTC, environ 540 Ko. La CI évalue donc une configuration en
+quelques secondes, sans télécharger le modèle. La règle de dérive n'est pas
+appliquée en CI, puisqu'elle n'a qu'une journée de données.
+
+Pour le régénérer depuis MySQL :
+
+```powershell
+$env:DATABASE_URL = "mysql+pymysql://gazette:gazette@127.0.0.1:3307/gazette_db"
+python -m mlops exporter-reference
+```
+
+Changer de modèle d'embedding demande de régénérer le jeu. Sinon,
+l'évaluation refuse de tourner.
+
+### Le déploiement
+
+`python -m mlops deployer` (tâche Airflow `deployer`) promeut le contenu de
+`config/clustering.yaml` **seulement si le registre ne le connaît pas
+encore** et si son run sur les articles du jour passe les seuils. Une
+configuration déjà connue n'est jamais re-promue. Ainsi, après un
+`retour-arriere` manuel, le déploiement ne réinstalle pas de force la version
+écartée.
+
+### Protection de la branche main
+
+Pour que la CI bloque vraiment un mauvais changement, le propriétaire du dépôt
+doit activer, dans GitHub (Settings → Branches → Add rule pour `main`) :
+« Require a pull request before merging » et « Require status checks to pass »,
+avec les vérifications **Tests** et **Évaluation de la configuration**.
