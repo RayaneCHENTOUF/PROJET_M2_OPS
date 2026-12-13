@@ -4,6 +4,10 @@
     python -m mlops runs          derniers runs avec leur verdict
     python -m mlops relire        relit un échantillon d'articles du dernier run
     python -m mlops relectures    bilan des relectures enregistrées
+    python -m mlops en-service    version en production (« quelle version tourne ce matin ? »)
+    python -m mlops versions      registre des versions et journal des changements
+    python -m mlops promouvoir    met une version candidate en production
+    python -m mlops retour-arriere  remet en production la version précédente
 """
 
 from __future__ import annotations
@@ -14,11 +18,12 @@ import sys
 from pathlib import Path
 
 from collect import db
-from collect.config import RACINE, Config
+from collect.config import Config
 from sqlalchemy import text
 
+from . import registre
 from .evaluation import RECALE, charger_evaluation
-from .pipeline import charger_configuration, executer_clustering
+from .pipeline import CONFIG_CLUSTERING, CONFIG_EVALUATION, charger_configuration, executer_clustering
 from .relecture import (
     dernier_run_relisible,
     enregistrer_relecture,
@@ -26,8 +31,6 @@ from .relecture import (
     tirer_echantillon,
 )
 
-CONFIG_CLUSTERING = RACINE / "config" / "clustering.yaml"
-CONFIG_EVALUATION = RACINE / "config" / "evaluation.yaml"
 ENTETE = "Methode        Articles  Themes  Mediane  Bruit   Silhouette  Verdict   Run"
 
 
@@ -43,7 +46,10 @@ def main(argv=None) -> int:
     subparsers = parser.add_subparsers(dest="commande", required=True)
 
     cluster = subparsers.add_parser("cluster", help="regroupe, évalue et enregistre les runs")
-    cluster.add_argument("--config", type=Path, default=CONFIG_CLUSTERING)
+    cluster.add_argument(
+        "--config", type=Path, default=None,
+        help="évaluer ce fichier au lieu de la version en production (CI)",
+    )
     cluster.add_argument("--evaluation", type=Path, default=CONFIG_EVALUATION)
 
     runs = subparsers.add_parser("runs", help="affiche les derniers runs et leur verdict")
@@ -57,6 +63,17 @@ def main(argv=None) -> int:
 
     bilan = subparsers.add_parser("relectures", help="bilan des relectures enregistrées")
     bilan.add_argument("--limit", type=int, default=10)
+
+    subparsers.add_parser("en-service", help="version en production")
+    versions = subparsers.add_parser("versions", help="registre et journal")
+    versions.add_argument("--limit", type=int, default=10)
+    promotion = subparsers.add_parser("promouvoir", help="met une version en production")
+    promotion.add_argument("version", help="ex. v2")
+    promotion.add_argument("--par", default=None)
+    promotion.add_argument("--motif", default=None)
+    retour = subparsers.add_parser("retour-arriere", help="revient à la version précédente")
+    retour.add_argument("--par", default=None)
+    retour.add_argument("--motif", default=None)
 
     args = parser.parse_args(argv)
 
@@ -72,6 +89,8 @@ def main(argv=None) -> int:
         except (OSError, KeyError, ValueError) as erreur:
             print(f"Erreur clustering : {erreur}", file=sys.stderr)
             return 1
+        print(f"Version : {resumes[0].version}"
+              + (f" (évaluation de {args.config})" if args.config else " (en production)"))
         print(ENTETE)
         for r in resumes:
             print(_ligne(r.methode, r.nombre_articles, r.nombre_themes, r.taille_mediane,
@@ -81,7 +100,7 @@ def main(argv=None) -> int:
         # Un run recalé n'est pas une panne : il est tracé, ses thèmes ne sont
         # pas écrits, et la tâche Airflow continue (le rapport qualité doit
         # partir quand même). Seul le run principal est signalé.
-        principale = str(charger_configuration(args.config)["clustering"]["method"])
+        principale = _methode_principale(engine, args.config)
         if any(r.methode == principale and r.verdict == RECALE for r in resumes):
             print(f"\nAttention : le run principal ({principale}) est recalé, "
                   "ses thèmes ne sont pas écrits en base.", file=sys.stderr)
@@ -114,7 +133,7 @@ def main(argv=None) -> int:
         echantillon_cfg = evaluation.get("echantillon", {})
         taille = args.taille or int(echantillon_cfg.get("taille", 10))
         minimum = float(echantillon_cfg.get("part_bien_places_min", 0.7))
-        methode = str(charger_configuration(CONFIG_CLUSTERING)["clustering"]["method"])
+        methode = _methode_principale(engine, None)
         run_id = args.run or dernier_run_relisible(engine, methode)
         if not run_id:
             print(f"Aucun run « {methode} » avec des thèmes à relire.", file=sys.stderr)
@@ -153,7 +172,54 @@ def main(argv=None) -> int:
             part = (l.bien or 0) / l.relus if l.relus else 0
             print(f"{str(l.le):<20} {l.relu_par:<12} {l.bien or 0:>3}/{l.relus:<3} {part:>4.0%}  {l.run_id}")
         return 0
+
+    if args.commande == "en-service":
+        version = registre.version_en_production(engine)
+        if version is None:
+            print("Aucune version en production (elle sera créée au premier « cluster »).")
+            return 1
+        clustering = version.configuration["clustering"]
+        print(f"{version.version} en production depuis le {version.promue_le}, "
+              f"promue par {version.promue_par}")
+        print(f"  méthode {clustering.get('method')}, modèle "
+              f"{version.configuration['embedding']['model']}, empreinte {version.empreinte[:12]}")
+        return 0
+
+    if args.commande == "versions":
+        print("Version  Statut      Empreinte     Créée le             Promue le            Par")
+        for v in registre.lister(engine):
+            print(f"{v.version:<8} {v.statut:<11} {v.empreinte[:12]:<13} {v.creee_le:<20} "
+                  f"{v.promue_le or '-':<20} {v.promue_par or '-'}")
+        print("\nJournal (plus récent d'abord)")
+        for e in registre.journal(engine, args.limit):
+            depuis = f" (remplace {e.version_precedente})" if e.version_precedente else ""
+            motif = f" : {e.motif}" if e.motif else ""
+            print(f"  {e.le}  {e.action:<15} {e.version}{depuis}  par {e.par}{motif}")
+        return 0
+
+    if args.commande in ("promouvoir", "retour-arriere"):
+        par = args.par or getpass.getuser()
+        try:
+            if args.commande == "promouvoir":
+                version = registre.promouvoir(engine, args.version, par, args.motif)
+                print(f"{version.version} est maintenant en production.")
+            else:
+                quittee, remise = registre.retour_arriere(engine, par, args.motif)
+                print(f"Retour arrière : {quittee} retirée, {remise} remise en production.")
+        except registre.ErreurRegistre as erreur:
+            print(f"Refusé : {erreur}", file=sys.stderr)
+            return 1
+        print("Le prochain « python -m mlops cluster » utilisera cette version.")
+        return 0
     return 1
+
+
+def _methode_principale(engine, config: Path | None) -> str:
+    if config is not None:
+        return str(charger_configuration(config)["clustering"]["method"])
+    version = registre.version_en_production(engine)
+    configuration = version.configuration if version else charger_configuration(CONFIG_CLUSTERING)
+    return str(configuration["clustering"]["method"])
 
 
 if __name__ == "__main__":

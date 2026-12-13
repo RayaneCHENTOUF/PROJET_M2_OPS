@@ -360,3 +360,66 @@ même tirage.
 SELECT methode, verdict, motifs, termine_le FROM runs
 WHERE verdict IS NOT NULL ORDER BY termine_le DESC LIMIT 8;
 ```
+
+## 12. Registre des versions et retour arrière (TD6)
+
+### Principe
+
+Une **version** est un jeu de réglages du regroupement : le contenu de
+`config/clustering.yaml`, identifié par l'empreinte SHA-256 de son contenu.
+Le code est dans `mlops/registre.py`, les tables dans
+`sql/migrations/V006__registre.sql`.
+
+| Statut | Sens |
+|---|---|
+| `candidat` | évaluée, son run principal a passé les seuils : promouvable |
+| `recale` | évaluée, son run principal a été recalé : promotion refusée |
+| `production` | **la** version en service (une seule à la fois) |
+| `retiree` | a été en production, remplacée depuis |
+
+**Le pipeline lit la version en production au démarrage**, et non le
+fichier `config/clustering.yaml`. Modifier le fichier ne change donc rien en
+production tant que la nouvelle version n'est pas promue. Au tout premier
+démarrage, le contenu du fichier devient `v1` en production (action
+`initialisation`, le 13/12/2026).
+
+Chaque run enregistre la version qui l'a produit (`runs.version`). Chaque
+changement de version en service est tracé dans `registre_evenements` (date,
+action, version, version remplacée, auteur, motif).
+
+### Quelle version tourne ce matin ?
+
+```sql
+SELECT version, promue_le, promue_par FROM versions_modele WHERE statut = 'production';
+```
+
+ou `python -m mlops en-service`.
+
+### Cycle de vie d'une version
+
+```text
+config modifiée ──► python -m mlops cluster --config <fichier>
+                         │  (évaluation : runs tracés, version enregistrée)
+                         ├─► run principal recalé ──► statut « recale » : rien ne change
+                         └─► run principal OK ─────► statut « candidat »
+                                                         │
+                         python -m mlops promouvoir vN ◄─┘
+                                                         ▼
+                                              « production », l'ancienne « retiree »
+                                                         │
+                         python -m mlops retour-arriere ─┘  (revient à la précédente)
+```
+
+### Commandes
+
+```powershell
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops en-service"
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops versions"
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops cluster --config config/<essai>.yaml"
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops promouvoir v2 --par <nom> --motif '<raison>'"
+docker compose exec airflow bash -c "cd /opt/gazette && python -m mlops retour-arriere --par <nom> --motif '<raison>'"
+```
+
+`retour-arriere` remet en production la version que l'actuelle avait
+remplacée. Lancé une seconde fois, il revient à la version de départ.
+Promouvoir une version recalée, inconnue ou déjà en production est refusé.
