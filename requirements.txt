@@ -8,6 +8,9 @@ PyMySQL==1.1.1
 
 # Utilitaires
 python-dotenv==1.0.1
+PyYAML==6.0.3
+sentence-transformers==5.2.3
+scikit-learn==1.7.2
 
 # Tests
 pytest==8.3.3
