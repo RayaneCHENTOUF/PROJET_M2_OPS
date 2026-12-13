@@ -1,4 +1,4 @@
-window_hours: 24
+﻿window_hours: 24
 
 embedding:
   model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
@@ -9,8 +9,8 @@ embedding:
   normalize_embeddings: true
 
 clustering:
-  # Méthode principale : hdbscan (voir docs/mlops.md, § 4).
-  # Les paramètres ci-dessous restent ceux de K-Means, gardé en comparaison.
+  # MÃ©thode principale : hdbscan (voir docs/mlops.md, Â§ 4).
+  # Les paramÃ¨tres ci-dessous restent ceux de K-Means, gardÃ© en comparaison.
   method: hdbscan
   n_clusters: 8
   random_state: 42
@@ -23,11 +23,11 @@ comparison:
     - dbscan
     - agglomerative
   hdbscan:
-    # Un thème = au moins 3 articles proches ; pas de seuil de distance fixe.
+    # Un thÃ¨me = au moins 3 articles proches ; pas de seuil de distance fixe.
     min_cluster_size: 3
   dbscan:
-    # Vecteurs normalisés : eps=0.8 <=> similarité cosinus >= 0.68.
-    # Choisi par balayage eps 0.5-0.9 sur deux journées (voir docs/mlops.md, § 5).
+    # Vecteurs normalisÃ©s : eps=0.8 <=> similaritÃ© cosinus >= 0.68.
+    # Choisi par balayage eps 0.5-0.9 sur deux journÃ©es (voir docs/mlops.md, Â§ 5).
     eps: 0.8
     min_samples: 3
   agglomerative:
@@ -38,7 +38,7 @@ naming:
   top_terms: 3
 
 filters:
-  # Un thème doit être repris par au moins 2 sources distinctes.
-  # Appliqué aux méthodes qui acceptent le bruit (hdbscan, dbscan).
-  min_sources: 2
+  # Un thÃ¨me doit Ãªtre repris par au moins 2 sources distinctes.
+  # AppliquÃ© aux mÃ©thodes qui acceptent le bruit (hdbscan, dbscan).
+  min_sources: 3
 
